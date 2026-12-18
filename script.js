@@ -51,9 +51,14 @@
   const toastText = $('toastText');
   let toastTimer = null;
 
-  function showToast(message) {
+  /* type: 'success' — зелёная полоса с галочкой, 'error' — красная с восклицательным знаком */
+  function showToast(message, type) {
     if (!toast || !toastText) return;
     toastText.textContent = message;
+    toast.classList.remove('toast--success', 'toast--error');
+    if (type === 'success' || type === 'error') {
+      toast.classList.add('toast--' + type);
+    }
     toast.classList.add('is-visible');
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(function () {
@@ -76,6 +81,7 @@
   const calcBreakdown = $('calcBreakdown');
   const calcTotal = $('calcTotal');
   const calcSubmit = $('calcSubmit');
+  const calcSuccess = $('calcSuccess');
 
   let lastCalc = null;
 
@@ -154,7 +160,11 @@
   }
 
   if (calcForm) {
-    calcForm.addEventListener('change', renderCalc);
+    calcForm.addEventListener('change', function () {
+      /* После изменения параметров прошлый перенос расчёта в заявку уже не актуален */
+      if (calcSuccess) calcSuccess.hidden = true;
+      renderCalc();
+    });
     renderCalc();
   }
   /* ========== 6. Кнопка «Записаться с этим расчётом» ========== */
@@ -163,6 +173,8 @@
   const leadName = $('leadName');
   const leadPhone = $('leadPhone');
   const leadRadius = $('leadRadius');
+  const formSuccess = $('formSuccess');
+  const formSuccessText = $('formSuccessText');
 
   function fillFormSummary(calc) {
     if (!formSummary) return;
@@ -195,6 +207,8 @@
         }
       }
 
+      if (calcSuccess) calcSuccess.hidden = false;
+
       const contacts = $('contacts');
       if (contacts) {
         contacts.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -204,24 +218,37 @@
         if (leadName) leadName.focus({ preventScroll: true });
       }, 450);
 
-      showToast('Расчёт добавлен в заявку. Укажите имя и телефон — перезвоним в течение 5 минут.');
+      showToast(
+        'Расчёт добавлен в заявку. Укажите имя и телефон — перезвоним в течение 5 минут.',
+        'success'
+      );
     });
   }
 
   /* ========== 7. Форма быстрой заявки ========== */
+  /* Маска телефона: +7 (XXX) XXX-XX-XX. Код страны «+7» фиксирован,
+     поэтому после него (или после 8) форматируются 10 цифр номера. */
   function formatPhone(raw) {
-    let digits = String(raw).replace(/\D/g, '');
-    if (digits === '') return '';
-    if (digits.charAt(0) === '8') digits = '7' + digits.slice(1);
-    if (digits.charAt(0) !== '7') digits = '7' + digits;
-    digits = digits.slice(0, 11);
+    const value = String(raw);
+    let digits = value.replace(/\D/g, '');
 
-    let out = '+7';
-    if (digits.length > 1) out += ' (' + digits.slice(1, 4);
-    if (digits.length >= 4) out += ')';
-    if (digits.length > 4) out += ' ' + digits.slice(4, 7);
-    if (digits.length > 7) out += '-' + digits.slice(7, 9);
-    if (digits.length > 9) out += '-' + digits.slice(9, 11);
+    if (value.indexOf('+7') === 0) {
+      digits = digits.slice(1);
+    } else if (digits.charAt(0) === '8') {
+      digits = digits.slice(1);
+      if (digits === '') return '+7';
+    } else if (digits.charAt(0) === '7' && digits.length > 10) {
+      digits = digits.slice(1);
+    }
+
+    digits = digits.slice(0, 10);
+    if (digits === '') return '';
+
+    let out = '+7 (' + digits.slice(0, 3);
+    if (digits.length >= 3) out += ')';
+    if (digits.length > 3) out += ' ' + digits.slice(3, 6);
+    if (digits.length > 6) out += '-' + digits.slice(6, 8);
+    if (digits.length > 8) out += '-' + digits.slice(8, 10);
     return out;
   }
 
@@ -229,6 +256,11 @@
     if (!input) return;
     const field = input.closest('.field');
     if (field) field.classList.toggle('is-invalid', invalid);
+    if (invalid) {
+      input.setAttribute('aria-invalid', 'true');
+    } else {
+      input.removeAttribute('aria-invalid');
+    }
   }
 
   if (leadPhone) {
@@ -241,6 +273,13 @@
   if (leadName) {
     leadName.addEventListener('input', function () {
       setFieldInvalid(leadName, false);
+    });
+  }
+
+  if (leadForm) {
+    leadForm.addEventListener('input', function () {
+      /* Пользователь начал вводить новые данные — прячем прошлое сообщение об успехе */
+      if (formSuccess) formSuccess.hidden = true;
     });
   }
 
@@ -258,10 +297,10 @@
 
       if (!nameOk || !phoneOk) {
         if (!nameOk) {
-          showToast('Укажите имя — минимум 2 символа.');
+          showToast('Укажите имя — минимум 2 символа.', 'error');
           if (leadName) leadName.focus();
         } else {
-          showToast('Введите номер телефона полностью: +7 (777) 123-45-67.');
+          showToast('Введите номер телефона полностью: +7 (777) 123-45-67.', 'error');
           if (leadPhone) leadPhone.focus();
         }
         return;
@@ -271,11 +310,16 @@
         ? leadRadius.options[leadRadius.selectedIndex].textContent
         : 'не указан';
 
-      /* Демо-режим: данные никуда не отправляются, показываем только уведомление. */
-      showToast(
-        name + ', заявка принята! Радиус колёс: ' + radiusLabel +
-        '. Мастер перезвонит в течение 5 минут.'
-      );
+      /* Демо-режим: данные никуда не отправляются — показываем сообщение об успехе.
+         Для реального сайта здесь будет запрос к форме/CRM. */
+      if (formSuccessText) {
+        formSuccessText.textContent =
+          name + ', заявка принята! Радиус колёс: ' + radiusLabel +
+          '. Мастер перезвонит в течение 5 минут.';
+      }
+      if (formSuccess) formSuccess.hidden = false;
+
+      showToast('Заявка отправлена. Мастер перезвонит в течение 5 минут.', 'success');
 
       leadForm.reset();
       setFieldInvalid(leadName, false);
@@ -285,6 +329,7 @@
         formSummary.hidden = true;
         formSummary.textContent = '';
       }
+      if (calcSuccess) calcSuccess.hidden = true;
     });
   }
 
